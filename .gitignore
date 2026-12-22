@@ -1,2 +1,5 @@
 server-files/
 server-saves/
+
+# Local config - contains passwords and your Steam ID
+.env

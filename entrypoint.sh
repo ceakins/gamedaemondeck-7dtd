@@ -1,61 +1,228 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # 7 Days to Die Automated Startup Script
+set -uo pipefail
 
-# 1. Download/Update the game files
-# We use /home/steam/7dtd as the target because it is mapped to your host folder
-echo "Downloading 7 Days to Die Server via SteamCMD..."
-/home/steam/steamcmd/steamcmd.sh +force_install_dir /home/steam/7dtd +login anonymous +app_update 294420 validate +quit
-
-# 2. Apply automated XML configurations
-echo "Applying automated configuration..."
-CONFIG_FILE="/home/steam/7dtd/serverconfig.xml"
-
-# Wait for SteamCMD to actually finish writing the file to disk
-if [ ! -f "$CONFIG_FILE" ]; then
-    echo "Waiting for serverconfig.xml to appear..."
-    sleep 5
-fi
-
-if [ -f "$CONFIG_FILE" ]; then
-    echo "Updating serverconfig.xml properties..."
-    # Use comma as delimiter for sed to avoid issues with special characters in Server Name
-    sed -i "s,<property name=\"ServerName\" value=\"[^\"]*\",<property name=\"ServerName\" value=\"${SERVER_NAME}\",g" "$CONFIG_FILE"
-    sed -i "s,<property name=\"ServerMaxPlayerCount\" value=\"[^\"]*\",<property name=\"ServerMaxPlayerCount\" value=\"${MAX_PLAYERS}\",g" "$CONFIG_FILE"
-    sed -i "s,<property name=\"ServerPassword\" value=\"[^\"]*\",<property name=\"ServerPassword\" value=\"${SERVER_PASSWORD}\",g" "$CONFIG_FILE"
-else
-    echo "ERROR: serverconfig.xml was not found. SteamCMD may have failed to download files."
-fi
-
-# 3. Configure Admins
-echo "Configuring Admins..."
-SAVE_DIR="/home/steam/.local/share/7DaysToDie/Saves"
+SERVER_DIR="/home/steam/7dtd"
+DATA_DIR="/home/steam/.local/share/7DaysToDie"
+SAVE_DIR="$DATA_DIR/Saves"
+CONFIG_FILE="$SERVER_DIR/serverconfig.xml"
 ADMIN_FILE="$SAVE_DIR/serveradmin.xml"
+APP_ID="294420"
 
-# Ensure the save directory exists. 
-# If this fails, the host volume permissions are likely incorrect.
-mkdir -p "$SAVE_DIR"
+PUID="${PUID:-1000}"
+PGID="${PGID:-1000}"
 
-if [ ! -f "$ADMIN_FILE" ] && [ -f "/home/steam/7dtd/serveradmin.xml" ]; then
-    cp "/home/steam/7dtd/serveradmin.xml" "$ADMIN_FILE"
+log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*"; }
+die() { printf '[%s] FATAL: %s\n' "$(date '+%H:%M:%S')" "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# Phase 1 (root): align the steam user with the host UID/GID and take ownership
+# of the bind mounts, then drop privileges and re-exec this script.
+# Bind-mounted host directories arrive owned by root, which masks the chown
+# baked into the image and makes SteamCMD fail to write anything.
+# ---------------------------------------------------------------------------
+if [ "$(id -u)" = "0" ]; then
+    log "Running privileged setup (target UID:GID = ${PUID}:${PGID})"
+
+    if [ "$(id -g steam)" != "$PGID" ]; then
+        groupmod -o -g "$PGID" steam || die "could not set steam GID to $PGID"
+    fi
+    if [ "$(id -u steam)" != "$PUID" ]; then
+        usermod -o -u "$PUID" steam || die "could not set steam UID to $PUID"
+    fi
+
+    mkdir -p "$SERVER_DIR" "$SAVE_DIR" /home/steam/.steam
+
+    # Always fix the mount points themselves; only walk the (large) trees when
+    # ownership is actually wrong, so restarts stay fast.
+    for d in "$SERVER_DIR" "$DATA_DIR" /home/steam/steamcmd /home/steam/.steam; do
+        [ -e "$d" ] || continue
+        chown "$PUID:$PGID" "$d"
+        if [ -n "$(find "$d" -maxdepth 2 ! -uid "$PUID" -print -quit 2>/dev/null)" ]; then
+            log "Fixing ownership of $d (this can take a minute on first run)"
+            chown -R "$PUID:$PGID" "$d"
+        fi
+    done
+
+    # Verify the drop-in user can actually write before we commit to it.
+    for d in "$SERVER_DIR" "$SAVE_DIR"; do
+        gosu steam test -w "$d" || die "steam (uid $PUID) cannot write to $d -- on the host run: sudo chown -R ${PUID}:${PGID} ./server-files ./server-saves"
+    done
+
+    log "Dropping to steam user"
+    exec gosu steam "$0" "$@"
 fi
 
-if [ -n "$ADMIN_STEAM_ID" ] && [ -f "$ADMIN_FILE" ]; then
-    if ! grep -q "$ADMIN_STEAM_ID" "$ADMIN_FILE"; then
-        echo "Adding Admin SteamID: $ADMIN_STEAM_ID"
-        sed -i "/<admins>/a \    <admin steamID=\"${ADMIN_STEAM_ID}\" permission_level=\"0\" />" "$ADMIN_FILE"
+# ---------------------------------------------------------------------------
+# Phase 2 (steam): install/update, configure, launch.
+# ---------------------------------------------------------------------------
+log "Running as $(id -un) (uid $(id -u), gid $(id -g))"
+
+# 1. Download/update the game files ------------------------------------------
+BRANCH_ARGS=()
+if [ -n "${SERVER_BRANCH:-}" ]; then
+    BRANCH_ARGS=(-beta "$SERVER_BRANCH")
+    if [ -n "${SERVER_BRANCH_PASSWORD:-}" ]; then
+        BRANCH_ARGS+=(-betapassword "$SERVER_BRANCH_PASSWORD")
+    fi
+    log "Using Steam branch: $SERVER_BRANCH"
+fi
+
+if [ "${SKIP_UPDATE:-false}" = "true" ]; then
+    log "SKIP_UPDATE=true - not contacting Steam"
+else
+    steam_ok=false
+    for attempt in 1 2 3; do
+        log "Downloading 7 Days to Die Server via SteamCMD (attempt ${attempt}/3)..."
+        if /home/steam/steamcmd/steamcmd.sh \
+                +force_install_dir "$SERVER_DIR" \
+                +login anonymous \
+                +app_update "$APP_ID" ${BRANCH_ARGS[@]+"${BRANCH_ARGS[@]}"} validate \
+                +quit; then
+            steam_ok=true
+            break
+        fi
+        log "SteamCMD exited with an error; retrying in 15s"
+        sleep 15
+    done
+    if [ "$steam_ok" != true ]; then
+        die "SteamCMD failed 3 times. Check the output above (disk space, network, or a Steam outage)."
     fi
 fi
 
-# 4. Start the server
-echo "Starting 7 Days to Die Server..."
-export LD_LIBRARY_PATH=/home/steam/7dtd/7DaysToDieServer_Data/Plugins/x86_64:$LD_LIBRARY_PATH
-cd /home/steam/7dtd
+# 2. Locate the server binary -------------------------------------------------
+GAME_BIN="$SERVER_DIR/7DaysToDieServer.x86_64"
+if [ ! -f "$GAME_BIN" ]; then
+    GAME_BIN="$(find "$SERVER_DIR" -maxdepth 1 -type f -name '*.x86_64' -print -quit 2>/dev/null || true)"
+fi
+if [ -z "$GAME_BIN" ] || [ ! -f "$GAME_BIN" ]; then
+    log "Contents of $SERVER_DIR:"
+    ls -la "$SERVER_DIR"
+    die "Game binary not found in $SERVER_DIR - the SteamCMD download did not complete."
+fi
+chmod +x "$GAME_BIN" 2>/dev/null || true
+log "Server binary: $GAME_BIN"
 
-# Verification check
-if [ ! -f "./7DaysToDieServer.x86_64" ]; then
-    echo "CRITICAL ERROR: Game binary not found in /home/steam/7dtd"
-    ls -la
-    exit 1
+# Steam runtime libraries the dedicated server expects to find under ~/.steam
+mkdir -p /home/steam/.steam/sdk64 /home/steam/.steam/sdk32
+if [ -f /home/steam/steamcmd/linux64/steamclient.so ]; then
+    cp -u /home/steam/steamcmd/linux64/steamclient.so /home/steam/.steam/sdk64/ 2>/dev/null || true
+fi
+if [ -f /home/steam/steamcmd/linux32/steamclient.so ]; then
+    cp -u /home/steam/steamcmd/linux32/steamclient.so /home/steam/.steam/sdk32/ 2>/dev/null || true
 fi
 
-exec ./7DaysToDieServer.x86_64 -logfile /dev/stdout -batchmode -nographics -dedicated -configfile="$CONFIG_FILE"
+# 3. Apply automated XML configuration ----------------------------------------
+# Escape the XML predefined entities so a value like "Bob & Co" or a password
+# containing a quote cannot produce a malformed serverconfig.xml.
+# Built char by char on purpose: in bash 5.2+ an unescaped & in a
+# ${var//pat/repl} replacement expands to the matched text, which silently
+# mangles entities. A case statement has no such surprises on any bash.
+xml_escape() {
+    local s="$1" out="" i c
+    for (( i = 0; i < ${#s}; i++ )); do
+        c="${s:i:1}"
+        case "$c" in
+            '&') out+="&amp;"  ;;
+            '<') out+="&lt;"   ;;
+            '>') out+="&gt;"   ;;
+            '"') out+="&quot;" ;;
+            "'") out+="&apos;" ;;
+            *)   out+="$c"     ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+
+# Replaces the value="..." attribute on the line carrying name="<key>".
+# Uses awk string operations rather than sed so that regex and replacement
+# metacharacters in the value (& | \) are never reinterpreted.
+set_prop() {
+    local key="$1" val="$2" esc tmp
+    if ! grep -q "name=\"$key\"" "$CONFIG_FILE"; then
+        log "  ! no such property: $key"
+        return
+    fi
+    esc="$(xml_escape "$val")"
+    tmp="$(mktemp)"
+    # Values go through the environment, not -v: awk expands backslash escape
+    # sequences in -v assignments, which would eat \ in names and passwords.
+    PROP_KEY="$key" PROP_VAL="$esc" awk '
+        BEGIN { key = ENVIRON["PROP_KEY"]; val = ENVIRON["PROP_VAL"] }
+        index($0, "name=\"" key "\"") {
+            p = index($0, "value=\"")
+            if (p > 0) {
+                pre  = substr($0, 1, p + 6)
+                rest = substr($0, p + 7)
+                q    = index(rest, "\"")
+                if (q > 0) { $0 = pre val substr(rest, q) }
+            }
+        }
+        { print }
+    ' "$CONFIG_FILE" > "$tmp" && cat "$tmp" > "$CONFIG_FILE"
+    rm -f "$tmp"
+    log "  $key = $val"
+}
+
+if [ ! -f "$CONFIG_FILE" ]; then
+    die "serverconfig.xml not found at $CONFIG_FILE"
+fi
+
+log "Applying automated configuration to serverconfig.xml..."
+set_prop "ServerName"           "${SERVER_NAME:-7 Days to Die}"
+set_prop "ServerMaxPlayerCount" "${MAX_PLAYERS:-8}"
+set_prop "ServerPassword"       "${SERVER_PASSWORD:-}"
+[ -n "${GAME_WORLD:-}" ]            && set_prop "GameWorld"            "$GAME_WORLD"
+[ -n "${GAME_NAME:-}" ]             && set_prop "GameName"             "$GAME_NAME"
+[ -n "${WORLD_GEN_SEED:-}" ]        && set_prop "WorldGenSeed"         "$WORLD_GEN_SEED"
+[ -n "${TELNET_ENABLED:-}" ]        && set_prop "TelnetEnabled"        "$TELNET_ENABLED"
+[ -n "${TELNET_PASSWORD:-}" ]       && set_prop "TelnetPassword"       "$TELNET_PASSWORD"
+[ -n "${WEB_DASHBOARD_ENABLED:-}" ] && set_prop "WebDashboardEnabled"  "$WEB_DASHBOARD_ENABLED"
+
+# 4. Configure admins ----------------------------------------------------------
+mkdir -p "$SAVE_DIR"
+if [ ! -f "$ADMIN_FILE" ] && [ -f "$SERVER_DIR/serveradmin.xml" ]; then
+    log "Seeding serveradmin.xml into the save volume"
+    cp "$SERVER_DIR/serveradmin.xml" "$ADMIN_FILE"
+fi
+
+if [ -n "${ADMIN_STEAM_ID:-}" ] && [ -f "$ADMIN_FILE" ]; then
+    if grep -q "$ADMIN_STEAM_ID" "$ADMIN_FILE"; then
+        log "Admin $ADMIN_STEAM_ID already present"
+    else
+        log "Adding admin SteamID: $ADMIN_STEAM_ID"
+        NEW_USER="<user platform=\"Steam\" userid=\"${ADMIN_STEAM_ID}\" permission_level=\"0\" />"
+        OLD_ADMIN="<admin steamID=\"${ADMIN_STEAM_ID}\" permission_level=\"0\" />"
+        if grep -q "<users */>" "$ADMIN_FILE"; then
+            sed -i "s|<users */>|<users>\n\t\t${NEW_USER}\n\t</users>|" "$ADMIN_FILE"
+        elif grep -q "<users>" "$ADMIN_FILE"; then
+            sed -i "/<users>/a \\\t\t${NEW_USER}" "$ADMIN_FILE"
+        elif grep -q "<admins */>" "$ADMIN_FILE"; then
+            sed -i "s|<admins */>|<admins>\n\t\t${OLD_ADMIN}\n\t</admins>|" "$ADMIN_FILE"
+        elif grep -q "<admins>" "$ADMIN_FILE"; then
+            sed -i "/<admins>/a \\\t\t${OLD_ADMIN}" "$ADMIN_FILE"
+        else
+            log "  ! no <users> or <admins> block in serveradmin.xml - add the admin in-game instead"
+        fi
+    fi
+fi
+
+# 5. Start the server -----------------------------------------------------------
+GAME_DATA_DIR="${GAME_BIN%.x86_64}_Data"
+for libdir in "$GAME_DATA_DIR/Plugins/x86_64" "$GAME_DATA_DIR/Plugins"; do
+    if [ -d "$libdir" ]; then
+        export LD_LIBRARY_PATH="$libdir:${LD_LIBRARY_PATH:-}"
+    fi
+done
+
+cd "$SERVER_DIR" || die "cannot cd to $SERVER_DIR"
+
+log "Starting 7 Days to Die Server..."
+# shellcheck disable=SC2086
+exec "$GAME_BIN" \
+    -logfile /dev/stdout \
+    -batchmode \
+    -nographics \
+    -dedicated \
+    -configfile="$CONFIG_FILE" \
+    ${EXTRA_ARGS:-}

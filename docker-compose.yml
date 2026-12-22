@@ -3,18 +3,38 @@ services:
     build: .
     container_name: GameDaemonDeck_7DTD
     restart: unless-stopped
+    # The server takes a while to save the world on shutdown; don't SIGKILL it.
+    stop_grace_period: 120s
     ports:
       - "26900:26900/tcp"
       - "26900:26900/udp"
       - "26901:26901/udp"
       - "26902:26902/udp"
+      # host:container - web dashboard and telnet are only reachable if you
+      # also set WEB_DASHBOARD_ENABLED / TELNET_ENABLED below.
       - "8082:8080/tcp"
+      - "8081:8081/tcp"
     volumes:
       - ./server-files:/home/steam/7dtd
       - ./server-saves:/home/steam/.local/share/7DaysToDie
+    # Values come from the .env file beside this one (see .env.example).
+    # The :-defaults below apply when a key is absent from .env.
     environment:
-      - TZ=America/Phoenix
-      - SERVER_NAME=!GameDaemonDeck.com! 7 Days to Die
-      - SERVER_PASSWORD=
-      - MAX_PLAYERS=8
-      - ADMIN_STEAM_ID=YOUR_STEAM_ID_HERE
+      - TZ=${TZ:-America/Phoenix}
+      # Must match the owner of ./server-files and ./server-saves on the host.
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - SERVER_NAME=${SERVER_NAME:-!GameDaemonDeck.com! 7 Days to Die}
+      - SERVER_PASSWORD=${SERVER_PASSWORD:-}
+      - MAX_PLAYERS=${MAX_PLAYERS:-8}
+      - ADMIN_STEAM_ID=${ADMIN_STEAM_ID:-}
+      # Empty = keep whatever the stock serverconfig.xml ships with
+      - GAME_WORLD=${GAME_WORLD:-}
+      - GAME_NAME=${GAME_NAME:-}
+      - WORLD_GEN_SEED=${WORLD_GEN_SEED:-}
+      - TELNET_ENABLED=${TELNET_ENABLED:-}
+      - TELNET_PASSWORD=${TELNET_PASSWORD:-}
+      - WEB_DASHBOARD_ENABLED=${WEB_DASHBOARD_ENABLED:-}
+      - SKIP_UPDATE=${SKIP_UPDATE:-false}
+      - SERVER_BRANCH=${SERVER_BRANCH:-}
+      - EXTRA_ARGS=${EXTRA_ARGS:-}
