@@ -33,6 +33,11 @@ if [ "$(id -u)" = "0" ]; then
 
     mkdir -p "$SERVER_DIR" "$SAVE_DIR" /home/steam/.steam
 
+    # The game's Epic (EOS) SDK keeps its login in ~/.local/share/.eos_sdk, so the
+    # parent directories must belong to steam too, not just the mount inside them.
+    mkdir -p /home/steam/.local/share /home/steam/.config
+    chown "$PUID:$PGID" /home/steam /home/steam/.local /home/steam/.local/share /home/steam/.config
+
     # Always fix the mount points themselves; only walk the (large) trees when
     # ownership is actually wrong, so restarts stay fast.
     for d in "$SERVER_DIR" "$DATA_DIR" /home/steam/steamcmd /home/steam/.steam; do
@@ -224,6 +229,24 @@ for libdir in "$GAME_DATA_DIR/Plugins/x86_64" "$GAME_DATA_DIR/Plugins"; do
 done
 
 cd "$SERVER_DIR" || die "cannot cd to $SERVER_DIR"
+
+# A cached Epic device login can make the next start fail with "Failed creating
+# DeviceId: InvalidState", so start without one. The game requests a new one.
+rm -rf "$HOME/.local/share/.eos_sdk"
+
+# Each start asks Epic for a login. If we are being restarted in quick
+# succession, wait, or Epic's lockout never gets a chance to expire.
+LAST_START_FILE=/tmp/7dtd-last-start
+NOW="$(date +%s)"
+LAST_START="$(cat "$LAST_START_FILE" 2>/dev/null || echo 0)"
+if [ $((NOW - LAST_START)) -lt "${CRASH_WINDOW:-120}" ]; then
+    log "  ! last start was under ${CRASH_WINDOW:-120}s ago; waiting ${CRASH_DELAY:-90}s before trying again"
+    trap 'exit 143' TERM INT
+    sleep "${CRASH_DELAY:-90}" &
+    wait $!
+    trap - TERM INT
+fi
+date +%s > "$LAST_START_FILE" || true
 
 log "Starting 7 Days to Die Server..."
 # shellcheck disable=SC2086

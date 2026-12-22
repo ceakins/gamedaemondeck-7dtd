@@ -19,7 +19,7 @@ RUN set -eux; \
 
 # Internal directories that map to the host volumes
 RUN mkdir -p /home/steam/7dtd /home/steam/.local/share/7DaysToDie/Saves && \
-    chown -R steam:steam /home/steam/7dtd /home/steam/.local/share/7DaysToDie
+    chown -R steam:steam /home/steam/7dtd /home/steam/.local
 
 COPY entrypoint.sh /home/steam/entrypoint.sh
 # Strip any CR characters picked up from a Windows checkout - a CRLF shebang

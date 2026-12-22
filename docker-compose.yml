@@ -5,6 +5,11 @@ services:
     restart: unless-stopped
     # The server takes a while to save the world on shutdown; don't SIGKILL it.
     stop_grace_period: 120s
+    # The game warns that the default of 1024 open files may cause crashes.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - "26900:26900/tcp"
       - "26900:26900/udp"
