@@ -24,7 +24,13 @@ writing anything into them:
 mkdir -p server-files server-saves && sudo chown -R "$(id -u):$(id -g)" server-files server-saves
 ```
 
-Open `docker-compose.yml` and set:
+Create your config file, then edit `.env`:
+
+```bash
+cp .env.example .env
+```
+
+Set:
 
 * `ADMIN_STEAM_ID` — your Steam64 ID, if you want admin privileges
 * `PUID` / `PGID` — must match the owner of the two directories above (check with `id -u` and `id -g`)
@@ -54,7 +60,7 @@ firewall and in your cloud provider's security group:
 | 26901 | UDP | Game traffic |
 | 26902 | UDP | Game traffic |
 | 8082 | TCP | Web dashboard (only if `WEB_DASHBOARD_ENABLED=true`) |
-| 8081 | TCP | Telnet (only if `TELNET_ENABLED=true`) |
+| 8081 | TCP | Telnet (reachable only once `TELNET_PASSWORD` is set) |
 
 With `ufw`:
 
@@ -62,9 +68,12 @@ With `ufw`:
 sudo ufw allow 26900/tcp && sudo ufw allow 26900:26902/udp
 ```
 
+**Note:** Docker-published ports bypass `ufw`. To keep 8081 or 8082 private, use
+your cloud provider's firewall or bind them to `127.0.0.1` in `docker-compose.yml`.
+
 ## **Configuration**
 
-Set these in the `environment:` block of `docker-compose.yml`. Anything left
+Set these in `.env`. Anything left
 unset keeps the stock value from `serverconfig.xml`.
 
 | Variable | Default | Purpose |
@@ -77,8 +86,8 @@ unset keeps the stock value from `serverconfig.xml`.
 | `GAME_WORLD` | *(unset)* | e.g. `Navezgane` or `RWG` |
 | `GAME_NAME` | *(unset)* | Save game name |
 | `WORLD_GEN_SEED` | *(unset)* | Seed for random world generation |
-| `TELNET_ENABLED` | *(unset)* | `true` to enable telnet |
-| `TELNET_PASSWORD` | *(unset)* | Required if telnet is enabled |
+| `TELNET_ENABLED` | *(unset)* | `true` / `false`; the stock config has it on, local-only |
+| `TELNET_PASSWORD` | *(unset)* | Setting this opens telnet to remote connections |
 | `WEB_DASHBOARD_ENABLED` | *(unset)* | `true` to enable the web dashboard |
 | `SKIP_UPDATE` | false | `true` skips the SteamCMD update on boot |
 | `SERVER_BRANCH` | *(unset)* | Steam beta branch, e.g. `latest_experimental` |
@@ -87,6 +96,10 @@ unset keeps the stock value from `serverconfig.xml`.
 **Note:** the entrypoint runs SteamCMD with `validate` on every start, which
 reverts hand-edits to `server-files/serverconfig.xml`. Drive settings through
 the environment variables above instead — they are re-applied after each update.
+
+**Admin on first boot:** the game creates `serveradmin.xml` the first time it
+starts, so `ADMIN_STEAM_ID` is applied on the *second* start. Once the server is
+up, run `docker compose restart`.
 
 ## **Troubleshooting**
 

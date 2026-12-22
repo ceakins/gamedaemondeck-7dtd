@@ -49,6 +49,10 @@ if [ "$(id -u)" = "0" ]; then
         gosu steam test -w "$d" || die "steam (uid $PUID) cannot write to $d -- on the host run: sudo chown -R ${PUID}:${PGID} ./server-files ./server-saves"
     done
 
+    # The game opens /dev/stdout by path (-logfile), which re-checks permissions
+    # on the root-owned pipe Docker gave us. Hand it to steam or that open fails.
+    chown "$PUID:$PGID" /dev/stdout /dev/stderr 2>/dev/null || log "  ! could not chown stdout/stderr; server log output may be missing"
+
     log "Dropping to steam user"
     exec gosu steam "$0" "$@"
 fi
@@ -184,6 +188,10 @@ mkdir -p "$SAVE_DIR"
 if [ ! -f "$ADMIN_FILE" ] && [ -f "$SERVER_DIR/serveradmin.xml" ]; then
     log "Seeding serveradmin.xml into the save volume"
     cp "$SERVER_DIR/serveradmin.xml" "$ADMIN_FILE"
+fi
+
+if [ -n "${ADMIN_STEAM_ID:-}" ] && [ ! -f "$ADMIN_FILE" ]; then
+    log "  ! serveradmin.xml does not exist yet (the game creates it on first start). Restart the container once the server is up to apply ADMIN_STEAM_ID."
 fi
 
 if [ -n "${ADMIN_STEAM_ID:-}" ] && [ -f "$ADMIN_FILE" ]; then
