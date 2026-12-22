@@ -34,6 +34,9 @@ services:
       - MAX_PLAYERS=${MAX_PLAYERS:-8}
       - ADMIN_STEAM_ID=${ADMIN_STEAM_ID:-}
       # Empty = keep whatever the stock serverconfig.xml ships with
+      - SERVER_DESCRIPTION=${SERVER_DESCRIPTION:-}
+      - SERVER_REGION=${SERVER_REGION:-}
+      - SERVER_CROSSPLAY=${SERVER_CROSSPLAY:-}
       - GAME_WORLD=${GAME_WORLD:-}
       - GAME_NAME=${GAME_NAME:-}
       - WORLD_GEN_SEED=${WORLD_GEN_SEED:-}

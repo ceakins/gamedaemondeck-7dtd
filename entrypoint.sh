@@ -181,6 +181,16 @@ log "Applying automated configuration to serverconfig.xml..."
 set_prop "ServerName"           "${SERVER_NAME:-7 Days to Die}"
 set_prop "ServerMaxPlayerCount" "${MAX_PLAYERS:-8}"
 set_prop "ServerPassword"       "${SERVER_PASSWORD:-}"
+[ -n "${SERVER_DESCRIPTION:-}" ]    && set_prop "ServerDescription"    "$SERVER_DESCRIPTION"
+if [ -n "${SERVER_REGION:-}" ]; then
+    case "$SERVER_REGION" in
+        NorthAmericaEast|NorthAmericaWest|CentralAmerica|SouthAmerica|Europe|Russia|Asia|MiddleEast|Africa|Oceania)
+            set_prop "Region" "$SERVER_REGION" ;;
+        *)
+            log "  ! SERVER_REGION '$SERVER_REGION' is not a region the game knows - ignoring it (see README for the list)" ;;
+    esac
+fi
+[ -n "${SERVER_CROSSPLAY:-}" ]      && set_prop "ServerAllowCrossplay" "$SERVER_CROSSPLAY"
 [ -n "${GAME_WORLD:-}" ]            && set_prop "GameWorld"            "$GAME_WORLD"
 [ -n "${GAME_NAME:-}" ]             && set_prop "GameName"             "$GAME_NAME"
 [ -n "${WORLD_GEN_SEED:-}" ]        && set_prop "WorldGenSeed"         "$WORLD_GEN_SEED"
@@ -230,12 +240,22 @@ done
 
 cd "$SERVER_DIR" || die "cannot cd to $SERVER_DIR"
 
-# A cached Epic device login can make the next start fail with "Failed creating
-# DeviceId: InvalidState", so start without one. The game requests a new one.
-rm -rf "$HOME/.local/share/.eos_sdk"
+# The game gets an anonymous login from Epic (EOS) and caches it in
+# ~/.local/share/.eos_sdk. Epic only allows a few new logins before refusing
+# more for about an hour, so keep the cache on the saves volume, where it
+# survives rebuilds. The game rejects it if the permissions are too open.
+EOS_LINK="$HOME/.local/share/.eos_sdk"
+EOS_STORE="$DATA_DIR/.eos_sdk"
+mkdir -p "$EOS_STORE"
+if [ -d "$EOS_LINK" ] && [ ! -L "$EOS_LINK" ]; then
+    cp -a "$EOS_LINK/." "$EOS_STORE/" && rm -rf "$EOS_LINK"
+fi
+ln -sfn "$EOS_STORE" "$EOS_LINK"
+find "$EOS_STORE" -type d -exec chmod 700 {} +
+find "$EOS_STORE" -type f -exec chmod 600 {} +
 
-# Each start asks Epic for a login. If we are being restarted in quick
-# succession, wait, or Epic's lockout never gets a chance to expire.
+# If we are being restarted in quick succession, slow down so a crash loop does
+# not run into that limit.
 LAST_START_FILE=/tmp/7dtd-last-start
 NOW="$(date +%s)"
 LAST_START="$(cat "$LAST_START_FILE" 2>/dev/null || echo 0)"

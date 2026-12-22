@@ -83,6 +83,9 @@ unset keeps the stock value from `serverconfig.xml`.
 | `MAX_PLAYERS` | 8 | Player slots |
 | `ADMIN_STEAM_ID` | *(empty)* | Steam64 ID granted permission level 0 |
 | `PUID` / `PGID` | 1000 | Host user that owns the data directories |
+| `SERVER_DESCRIPTION` | *(unset)* | Description in the server browser |
+| `SERVER_REGION` | *(unset)* | `NorthAmericaEast`, `NorthAmericaWest`, `CentralAmerica`, `SouthAmerica`, `Europe`, `Russia`, `Asia`, `MiddleEast`, `Africa` or `Oceania` |
+| `SERVER_CROSSPLAY` | *(unset)* | `true` to let console players join; needs anti-cheat on and `MAX_PLAYERS` of 8 or less |
 | `GAME_WORLD` | *(unset)* | e.g. `Navezgane` or `RWG` |
 | `GAME_NAME` | *(unset)* | Save game name |
 | `WORLD_GEN_SEED` | *(unset)* | Seed for random world generation |
