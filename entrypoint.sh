@@ -51,7 +51,7 @@ if [ "$(id -u)" = "0" ]; then
 
     # The game opens /dev/stdout by path (-logfile), which re-checks permissions
     # on the root-owned pipe Docker gave us. Hand it to steam or that open fails.
-    chown "$PUID:$PGID" /dev/stdout /dev/stderr 2>/dev/null || log "  ! could not chown stdout/stderr; server log output may be missing"
+    chown "$PUID:$PGID" /dev/stdout /dev/stderr || log "  ! could not chown stdout/stderr; server log output may be missing"
 
     log "Dropping to steam user"
     exec gosu steam "$0" "$@"
